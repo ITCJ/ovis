@@ -240,6 +240,7 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
           // a store that could not be read says nothing: the next retry reads it again
           const key = await keyNow().catch(() => undefined);
           if (key === undefined) { if (!signal.aborted) retryLater(serverId); return; }
+          if (signal.aborted) return;
           const state = attempts.get(serverId)?.state;
           const pc = findings.current.targets.find((target) => target.server_id === serverId);
           if (key === null || state === "opened" || state === "refused" || pc === undefined) {
