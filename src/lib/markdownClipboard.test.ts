@@ -97,28 +97,21 @@ describe("renderedClipboardPayload", () => {
 });
 
 describe("formatCopiedMath", () => {
-  test("formats inline and display formulas across standard, double, and raw modes without stripping valid TeX whitespace", () => {
-    expect(formatCopiedMath("x^2", false, "standard")).toBe("$x^2$");
-    expect(formatCopiedMath("x^2", false, "double")).toBe("$$x^2$$");
-    expect(formatCopiedMath("x^2", false, "raw")).toBe("x^2");
+  test("wraps inline formulas in $ and display formulas in $$ without stripping valid TeX whitespace", () => {
+    expect(formatCopiedMath("x^2", false)).toBe("$x^2$");
 
     for (const tex of ["x\\ ", " x ", "\\$5", "a\\\\"]) {
-      expect(parseMarkdown(`Cost ${formatCopiedMath(tex, false, "standard")} now.`)).toEqual([{ type: "paragraph", lines: [[{ type: "text", value: "Cost " }, { type: "math", value: tex }, { type: "text", value: " now." }]] }]);
+      expect(parseMarkdown(`Cost ${formatCopiedMath(tex, false)} now.`)).toEqual([{ type: "paragraph", lines: [[{ type: "text", value: "Cost " }, { type: "math", value: tex }, { type: "text", value: " now." }]] }]);
     }
-    expect(formatCopiedMath("x\\ ", false, "raw")).toBe("x\\ ");
-    expect(formatCopiedMath("\\verb|a  b|", false, "standard")).toBe("$\\verb|a  b|$");
+    expect(formatCopiedMath("\\verb|a  b|", false)).toBe("$\\verb|a  b|$");
 
-    expect(formatCopiedMath("\\frac{a}{b}", true, "standard")).toBe("$$\\frac{a}{b}$$");
-    expect(formatCopiedMath("\\frac{a}{b}", true, "double")).toBe("$$\\frac{a}{b}$$");
-    expect(formatCopiedMath("\\frac{a}{b}", true, "raw")).toBe("\\frac{a}{b}");
+    expect(formatCopiedMath("\\frac{a}{b}", true)).toBe("$$\\frac{a}{b}$$");
 
-    expect(formatCopiedMath("  a = 1\n  b = 2", true, "standard")).toBe("$$\n  a = 1\n  b = 2\n$$");
-    expect(formatCopiedMath("  a = 1\n  b = 2", true, "double")).toBe("$$\n  a = 1\n  b = 2\n$$");
-    expect(formatCopiedMath("  a = 1\n  b = 2", true, "raw")).toBe("  a = 1\n  b = 2");
-    expect(formatCopiedMath("x\\ ", true, "standard")).toBe("$$\nx\\ \n$$");
-    expect(parseMarkdown(formatCopiedMath("x\\ ", true, "standard"))).toEqual([{ type: "math", value: "x\\ ", dollar: true }]);
+    expect(formatCopiedMath("  a = 1\n  b = 2", true)).toBe("$$\n  a = 1\n  b = 2\n$$");
+    expect(formatCopiedMath("x\\ ", true)).toBe("$$\nx\\ \n$$");
+    expect(parseMarkdown(formatCopiedMath("x\\ ", true))).toEqual([{ type: "math", value: "x\\ ", dollar: true }]);
 
-    expect(formatCopiedMath("   ", false, "standard")).toBe("");
+    expect(formatCopiedMath("   ", false)).toBe("");
   });
 });
 
@@ -164,7 +157,7 @@ describe("rendered KaTeX clipboard extraction", () => {
     return last as Text;
   }
 
-  test("copies rendered inline and display KaTeX with paragraph spacing across all three formats without mutating DOM or Selection", async () => {
+  test("copies rendered inline and display KaTeX with paragraph spacing without mutating DOM or Selection", async () => {
     const { root, selection } = await renderMarkdown("Solve $x^2 + 1$ now.\n\n$$\n\\frac{a}{b}\n$$\n\nDone.");
     const originalHtml = root.innerHTML;
     expect(root.querySelectorAll(".katex-mathml")).toHaveLength(2);
@@ -177,17 +170,9 @@ describe("rendered KaTeX clipboard extraction", () => {
     let selectionChanges = 0;
     document.addEventListener("selectionchange", () => { selectionChanges++; });
 
-    const standard = chatSelectionClipboardPayload(selection, root, "standard");
+    const standard = chatSelectionClipboardPayload(selection, root);
     expect(standard?.text).toBe("Solve $x^2 + 1$ now.\n\n$$\\frac{a}{b}$$\n\nDone.");
     expect(standard?.html).toBe('<p>Solve <span style="white-space:pre-wrap">$x^2 + 1$</span> now.</p><p style="white-space:pre-wrap">$$\\frac{a}{b}$$</p><p>Done.</p>');
-
-    const doubled = chatSelectionClipboardPayload(selection, root, "double");
-    expect(doubled?.text).toBe("Solve $$x^2 + 1$$ now.\n\n$$\\frac{a}{b}$$\n\nDone.");
-    expect(doubled?.html).toBe('<p>Solve <span style="white-space:pre-wrap">$$x^2 + 1$$</span> now.</p><p style="white-space:pre-wrap">$$\\frac{a}{b}$$</p><p>Done.</p>');
-
-    const raw = chatSelectionClipboardPayload(selection, root, "raw");
-    expect(raw?.text).toBe("Solve x^2 + 1 now.\n\n\\frac{a}{b}\n\nDone.");
-    expect(raw?.html).toBe('<p>Solve <span style="white-space:pre-wrap">x^2 + 1</span> now.</p><p style="white-space:pre-wrap">\\frac{a}{b}</p><p>Done.</p>');
 
     expect(root.innerHTML).toBe(originalHtml);
     expect(selectionChanges).toBe(0);
@@ -209,17 +194,9 @@ describe("rendered KaTeX clipboard extraction", () => {
     const onSelectionChange = () => { selectionChanges++; };
     document.addEventListener("selectionchange", onSelectionChange);
     try {
-      expect(chatSelectionClipboardPayload(selection, root, "standard")).toEqual({
+      expect(chatSelectionClipboardPayload(selection, root)).toEqual({
         text: "$E = mc^2$",
         html: '<p><span style="white-space:pre-wrap">$E = mc^2$</span></p>',
-      });
-      expect(chatSelectionClipboardPayload(selection, root, "double")).toEqual({
-        text: "$$E = mc^2$$",
-        html: '<p><span style="white-space:pre-wrap">$$E = mc^2$$</span></p>',
-      });
-      expect(chatSelectionClipboardPayload(selection, root, "raw")).toEqual({
-        text: "E = mc^2",
-        html: '<p><span style="white-space:pre-wrap">E = mc^2</span></p>',
       });
     } finally {
       document.removeEventListener("selectionchange", onSelectionChange);
@@ -240,12 +217,12 @@ describe("rendered KaTeX clipboard extraction", () => {
     const beforeText = firstTextNode(math.previousSibling!);
     const leadingMathText = firstTextNode(math);
     selectRange(selection, beforeText, 0, leadingMathText, 0);
-    expect(chatSelectionClipboardPayload(selection, root, "standard")).toEqual({ text: "Before ", html: "<p>Before </p>" });
+    expect(chatSelectionClipboardPayload(selection, root)).toEqual({ text: "Before ", html: "<p>Before </p>" });
 
     const visual = math.querySelector<HTMLElement>(".katex-html")!;
     const visualStart = firstTextNode(visual);
     selectRange(selection, beforeText, 0, visualStart, 0);
-    expect(chatSelectionClipboardPayload(selection, root, "standard")).toEqual({ text: "Before ", html: "<p>Before </p>" });
+    expect(chatSelectionClipboardPayload(selection, root)).toEqual({ text: "Before ", html: "<p>Before </p>" });
 
     // Start at the end of numerator `a`, crossing only the trailing `.vlist-s` U+200B spacer into prose.
     const walker = document.createTreeWalker(visual, 4);
@@ -256,7 +233,7 @@ describe("rendered KaTeX clipboard extraction", () => {
     expect(numeratorText).not.toBeNull();
     const afterText = lastTextNode(math.nextSibling!);
     selectRange(selection, numeratorText!, numeratorText!.length, afterText, afterText.length);
-    expect(chatSelectionClipboardPayload(selection, root, "standard")).toEqual({ text: " after", html: "<p> after</p>" });
+    expect(chatSelectionClipboardPayload(selection, root)).toEqual({ text: " after", html: "<p> after</p>" });
   });
 
   test("includes the complete formatted formula when a drag starts in prose and ends partway inside the formula", async () => {
@@ -266,7 +243,7 @@ describe("rendered KaTeX clipboard extraction", () => {
     const visualStart = firstTextNode(math.querySelector<HTMLElement>(".katex-html")!);
     selectRange(selection, beforeText, 0, visualStart, visualStart.length);
 
-    expect(chatSelectionClipboardPayload(selection, root, "standard")).toEqual({
+    expect(chatSelectionClipboardPayload(selection, root)).toEqual({
       text: "Value $a + b$",
       html: '<p>Value <span style="white-space:pre-wrap">$a + b$</span></p>',
     });
@@ -281,12 +258,10 @@ describe("rendered KaTeX clipboard extraction", () => {
     selection.removeAllRanges();
     selection.addRange(range);
 
-    expect(chatSelectionClipboardPayload(selection, root, "standard")).toEqual({
+    expect(chatSelectionClipboardPayload(selection, root)).toEqual({
       text: "Space \\(x\\ \\)\n\nNext and $\\verb|a  b|$.\n\n$$\n  u = 1\n  v = 2\n$$",
       html: '<p>Space <span style="white-space:pre-wrap">\\(x\\ \\)</span>  </p><p>Next and <span style="white-space:pre-wrap">$\\verb|a  b|$</span>.</p><p style="white-space:pre-wrap">$$<br>  u = 1<br>  v = 2<br>$$</p>',
     });
-    expect(chatSelectionClipboardPayload(selection, root, "raw")?.text)
-      .toBe("Space x\\ \n\nNext and \\verb|a  b|.\n\n  u = 1\n  v = 2");
   });
 
   test("excludes hidden math under display:none and closed details from both plain text and rich HTML, and never hijacks cross-root copy for them", async () => {
@@ -318,24 +293,24 @@ describe("rendered KaTeX clipboard extraction", () => {
     inChat.selectNodeContents(root);
     selection.removeAllRanges();
     selection.addRange(inChat);
-    expect(chatSelectionClipboardPayload(selection, root, "standard")).toEqual({
+    expect(chatSelectionClipboardPayload(selection, root)).toEqual({
       text: "Visible\n\nSummary\n\nShown $y = 2x$.",
       html: '<p>Visible</p>Summary<p>Shown <span style="white-space:pre-wrap">$y = 2x$</span>.</p>',
     });
 
     // Cross-root selection crossing only the closed details (not the visible formula) does not claim the copy.
     selectRange(selection, outside.firstChild!, 0, details, details.childNodes.length);
-    expect(chatSelectionClipboardPayload(selection, root, "double")).toBeNull();
+    expect(chatSelectionClipboardPayload(selection, root)).toBeNull();
 
     // Cross-root selection reaching only offset 0 of a formula's first visual glyph does not claim the copy.
     const visibleVisual = root.querySelectorAll<HTMLElement>(".markdown-math .katex-html")[2]!;
     selectRange(selection, outside.firstChild!, 0, firstTextNode(visibleVisual), 0);
-    expect(chatSelectionClipboardPayload(selection, root, "double")).toBeNull();
+    expect(chatSelectionClipboardPayload(selection, root)).toBeNull();
 
     // Cross-root selection reaching the visible formula claims clean plain text only (html: null).
     selectRange(selection, outside.firstChild!, 0, lastTextNode(root), lastTextNode(root).length);
-    expect(chatSelectionClipboardPayload(selection, root, "double")).toEqual({
-      text: "Outside\n\nVisible\n\nSummary\n\nShown $$y = 2x$$.",
+    expect(chatSelectionClipboardPayload(selection, root)).toEqual({
+      text: "Outside\n\nVisible\n\nSummary\n\nShown $y = 2x$.",
       html: null,
     });
   });
@@ -359,14 +334,14 @@ describe("rendered KaTeX clipboard extraction", () => {
     selection.removeAllRanges();
     selection.addRange(range);
 
-    const payload = chatSelectionClipboardPayload(selection, root, "standard");
+    const payload = chatSelectionClipboardPayload(selection, root);
     expect(payload?.text).toBe("/work/app/src/a.ts\n\none\n  two\nFirst $a$\nSecond $b$\nCol1\tCol2\tCol3\nA\t\t$\\pi r^2$");
     expect(payload?.html).toContain("/work/app/src/a.ts");
     expect(payload?.html).toContain('<span style="white-space:pre-wrap">one<br>  two</span>');
     expect(payload?.html).toContain('<tr><td>A</td><td></td><td><span style="white-space:pre-wrap">$\\pi r^2$</span></td></tr>');
   });
 
-  test("quotes raw TeX ending in a control space or text matching the timestamp across reply metadata and reads each KaTeX annotation once", async () => {
+  test("quotes TeX ending in a control space or text matching the timestamp across reply metadata and reads each KaTeX annotation once", async () => {
     await loadKatex();
     page = openPage();
     await page.render(createElement(SettingsProvider, {
@@ -405,11 +380,11 @@ describe("rendered KaTeX clipboard extraction", () => {
     for (const [key, , value] of saved) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
     try {
       selectRange(selection, firstTextNode(math1), 0, turn1, turn1.childNodes.length);
-      expect(replySelectionText(selection, root, "raw")).toBe("x\\ ");
+      expect(replySelectionText(selection, root)).toBe("\\(x\\ \\)");
       expect(annotationReads).toBe(1);
 
       selectRange(selection, firstTextNode(math2), 0, turn2, turn2.childNodes.length);
-      expect(replySelectionText(selection, root, "standard")).toBe("$x$ until 14:30");
+      expect(replySelectionText(selection, root)).toBe("$x$ until 14:30");
     } finally {
       for (const [key, descriptor] of saved) {
         if (descriptor) Object.defineProperty(globalThis, key, descriptor);

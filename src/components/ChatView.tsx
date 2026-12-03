@@ -1709,7 +1709,6 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       header={header}
       footer={footer}
       label={logLabel}
-      mathCopyFormat={settings.mathCopyFormat}
       onScroll={onScroll}
       onFollowed={followed}
       onOpen={readOpened}

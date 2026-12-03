@@ -5,7 +5,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ChatRowMemoryContext, chatRowMemory, type ChatRowMemory } from "../lib/chatRowState.tsx";
 import { layoutScroll } from "../lib/layoutScroll.ts";
 import { dropPendingListScroll, listEndPadded, unpaddedScrollHeight } from "../lib/followScroll.ts";
-import { chatSelectionClipboardPayload, type MathCopyFormat } from "../lib/markdownClipboard.ts";
+import { chatSelectionClipboardPayload } from "../lib/markdownClipboard.ts";
 import { usePageVisible } from "../lib/visibility.ts";
 // ChatTimeline.css is imported by ChatView: the frame and the loading state need it before this chunk
 
@@ -64,7 +64,6 @@ export interface ChatTimelineProps<Row extends ChatTimelineRow> {
   header: ReactNode;
   footer: ReactNode;
   label: string;
-  mathCopyFormat?: MathCopyFormat;
   onScroll: (listCorrected?: boolean) => void;
   onFollowed: (top: number) => void;
   onOpen: () => void;
@@ -167,7 +166,7 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
       const selection = getSelection();
       if (event.defaultPrevented || !event.clipboardData || !selection) return;
       if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable=true]")) return;
-      const payload = chatSelectionClipboardPayload(selection, node, drawn.current.mathCopyFormat);
+      const payload = chatSelectionClipboardPayload(selection, node);
       if (!payload) return;
       event.clipboardData.setData("text/plain", payload.text);
       if (payload.html !== null) event.clipboardData.setData("text/html", payload.html);

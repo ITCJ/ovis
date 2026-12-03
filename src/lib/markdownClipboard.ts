@@ -15,14 +15,9 @@ export interface ClipboardPayload {
   readonly html: string | null;
 }
 
-export const MATH_COPY_FORMATS = ["standard", "double", "raw"] as const;
-export type MathCopyFormat = (typeof MATH_COPY_FORMATS)[number];
-
-export function formatCopiedMath(tex: string, display: boolean, format: MathCopyFormat = "standard"): string {
+export function formatCopiedMath(tex: string, display: boolean): string {
   if (tex.trim() === "") return "";
-  if (format === "raw") return tex;
-  if (display && (tex.includes("\n") || /^\s|\s$/.test(tex))) return `$$\n${tex}\n$$`;
-  if (display || format === "double") return tex.includes("\n") ? `$$\n${tex}\n$$` : `$$${tex}$$`;
+  if (display) return tex.includes("\n") || /^\s|\s$/.test(tex) ? `$$\n${tex}\n$$` : `$$${tex}$$`;
   // shared/markdown.ts reads `$…$` only around a body with no edge space, `$` or backtick and no closing backslash
   if (DOLLAR_BODY.test(tex)) return `$${tex}$`;
   return tex.includes("\\)") ? `$$${tex}$$` : `\\(${tex}\\)`;
@@ -302,16 +297,16 @@ function preservesWhiteSpace(element: Element | null, cache: CopyMemo): boolean 
   return value === "pre" || value === "pre-wrap" || value === "break-spaces";
 }
 
-function extractMath(element: Element, range: Range, mathFormat: MathCopyFormat, cache: CopyMemo, info = mathInfo(element, cache)): ClipboardNode | null {
+function extractMath(element: Element, range: Range, cache: CopyMemo, info = mathInfo(element, cache)): ClipboardNode | null {
   if (info === null || !isLeafVisible(element, cache) || !isSelectable(element, cache)) return null;
   if (!rangeSelectsElement(range, mathVisual(element))) return null;
-  const formatted = formatCopiedMath(info.tex, info.display, mathFormat);
+  const formatted = formatCopiedMath(info.tex, info.display);
   if (formatted === "") return null;
   return { tag: "", text: formatted, math: info.display ? "block" : "inline" };
 }
 
 /** `node` intersects `range`: the range's common ancestor, or a child the loop below kept. */
-function extractNode(node: Node, range: Range, mathFormat: MathCopyFormat, cache: CopyMemo): ClipboardNode | null {
+function extractNode(node: Node, range: Range, cache: CopyMemo): ClipboardNode | null {
   if (isText(node)) {
     if (!isLeafVisible(node.parentElement, cache) || !isSelectable(node.parentElement, cache)) return null;
     const start = range.startContainer === node ? range.startOffset : 0;
@@ -329,7 +324,7 @@ function extractNode(node: Node, range: Range, mathFormat: MathCopyFormat, cache
   const candidate: ClipboardNode = { tag: node.tagName, attrs };
   if (!visible(candidate) || !isContainerRendered(node, cache)) return null;
   const info = mathInfo(node, cache);
-  if (info !== null) return extractMath(node, range, mathFormat, cache, info);
+  if (info !== null) return extractMath(node, range, cache, info);
   if (node.tagName === "IMG") return isLeafVisible(node, cache) && isSelectable(node, cache) ? candidate : null;
   if (node.tagName === "HR") return candidate;
 
@@ -354,7 +349,7 @@ function extractNode(node: Node, range: Range, mathFormat: MathCopyFormat, cache
       if (!child.contains(range.startContainer)) continue;
       started = true;
     }
-    const copied = extractNode(child, range, mathFormat, cache);
+    const copied = extractNode(child, range, cache);
     if (copied !== null) extracted.push(copied);
     if (holdsEnd && child.contains(range.endContainer)) break;
   }
@@ -371,16 +366,16 @@ function wrapInMarkdownAncestors(nodes: readonly ClipboardNode[], start: Element
   return wrapped;
 }
 
-function extractRange(range: Range, mathFormat: MathCopyFormat, cache: CopyMemo): { plain: readonly ClipboardNode[]; rich: readonly ClipboardNode[] } {
+function extractRange(range: Range, cache: CopyMemo): { plain: readonly ClipboardNode[]; rich: readonly ClipboardNode[] } {
   const ancestor = range.commonAncestorContainer;
   const ancestorEl = isElement(ancestor) ? ancestor : ancestor.parentElement;
   const enclosingMath = ancestorEl?.closest(MATH_SELECTOR) ?? null;
   if (enclosingMath !== null) {
-    const math = extractMath(enclosingMath, range, mathFormat, cache);
+    const math = extractMath(enclosingMath, range, cache);
     const leaves = math === null ? [] : [math];
     return { plain: leaves, rich: wrapInMarkdownAncestors(leaves, enclosingMath.parentElement) };
   }
-  const node = extractNode(ancestor, range, mathFormat, cache);
+  const node = extractNode(ancestor, range, cache);
   const nodes = node === null ? [] : [node];
   return { plain: nodes, rich: wrapInMarkdownAncestors(nodes, ancestor.parentElement) };
 }
@@ -405,12 +400,12 @@ function selectionTouchesMath(ranges: readonly Range[], scope: ParentNode, requi
  * Plain-text extraction for a single range when it intersects rendered KaTeX; returns null
  * otherwise so callers keep native `selection.toString()`.
  */
-export function chatMathRangeText(range: Range, root: Element, mathFormat: MathCopyFormat = "standard"): string | null {
+export function chatMathRangeText(range: Range, root: Element): string | null {
   if (range.collapsed) return null;
   const ranges = [range];
   const memo = copyMemo();
   if (!selectionTouchesMath(ranges, root, false, memo)) return null;
-  return plainTextFromNodes(extractRange(range, mathFormat, memo).plain);
+  return plainTextFromNodes(extractRange(range, memo).plain);
 }
 
 /**
@@ -420,7 +415,7 @@ export function chatMathRangeText(range: Range, root: Element, mathFormat: MathC
  * the terminal do. That claim is the browser's plain text alone: rebuilding HTML from the whole
  * page would carry what the plain text leaves out (a composer's unsent draft, a hidden chat).
  */
-export function chatSelectionClipboardPayload(selection: Selection, root: Element, mathFormat: MathCopyFormat = "standard"): ClipboardPayload | null {
+export function chatSelectionClipboardPayload(selection: Selection, root: Element): ClipboardPayload | null {
   if (selection.isCollapsed || selection.rangeCount === 0) return null;
   const ranges = selectionRanges(selection);
   const memo = copyMemo();
@@ -430,7 +425,7 @@ export function chatSelectionClipboardPayload(selection: Selection, root: Elemen
       // or the page's: whichever chat's listener runs first must not take it over
       if (!ranges.some((other) => other.intersectsNode(root))) return null;
       if (selectionTouchesMath(ranges, document, true, memo)) {
-        const text = ranges.map((part) => plainTextFromNodes(extractRange(part, mathFormat, memo).plain)).join("");
+        const text = ranges.map((part) => plainTextFromNodes(extractRange(part, memo).plain)).join("");
         return { text, html: null };
       }
       return withRawToolPaths(selection, document, (grew) => grew ? { text: selection.toString(), html: null } : null);
@@ -445,7 +440,7 @@ export function chatSelectionClipboardPayload(selection: Selection, root: Elemen
     const ancestor = range.commonAncestorContainer;
     const element = isElement(ancestor) ? ancestor : ancestor.parentElement;
     if (element?.closest("input, textarea, [contenteditable=true]")) return null;
-    const extracted = extractRange(range, mathFormat, memo);
+    const extracted = extractRange(range, memo);
     plainParts.push(plainTextFromNodes(extracted.plain));
     richNodes.push(...extracted.rich);
   }

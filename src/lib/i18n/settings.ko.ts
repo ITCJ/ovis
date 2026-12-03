@@ -51,8 +51,6 @@ export const SETTINGS_KO: Record<string, string> = {
   "Show thinking": "생각 표시",
   "Expand thinking": "생각 펼치기",
   "Collapse work": "작업 과정 접어 두기",
-  "Copy math": "수식 복사",
-  "Raw": "기호 없음",
   "Chat width": "채팅 너비",
   "Narrow": "좁게",
   "Wide": "넓게",

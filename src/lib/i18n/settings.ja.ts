@@ -51,8 +51,6 @@ export const SETTINGS_JA: Record<string, string> = {
   "Show thinking": "思考を表示",
   "Expand thinking": "思考を展開",
   "Collapse work": "作業を折りたたむ",
-  "Copy math": "数式のコピー",
-  "Raw": "記号なし",
   "Chat width": "チャットの幅",
   "Narrow": "狭い",
   "Wide": "広い",

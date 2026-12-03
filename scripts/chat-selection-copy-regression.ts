@@ -240,7 +240,7 @@ try {
           try {
             await page.evaluate(() => { window.chatQa.interactive(true); window.chatQa.refresh(); });
             await page.locator(".markdown-math-display .katex-html").waitFor();
-            // Whole math turn across standard, double, and raw formats via cross-tab storage updates
+            // Whole math turn
             await page.locator(".markdown").evaluate((node) => {
               const range = document.createRange();
               range.selectNodeContents(node);
@@ -253,29 +253,6 @@ try {
               const html = await page.evaluate(async () => (await (await navigator.clipboard.read())[0]!.getType("text/html")).text());
               assert.ok(html.includes('white-space:pre-wrap') && html.includes("$$<br>  u = 1<br>  v = 2<br>$$"), `rich math HTML preserves indentation and breaks: ${html}`);
             }
-            for (const [format, expected] of [
-              ["double", "Before $$\\frac{a}{b}$$ tail and $$\\verb|x  y|$$.\n\n$$\n  u = 1\n  v = 2\n$$\n\nEnd."],
-              ["raw", "Before \\frac{a}{b} tail and \\verb|x  y|.\n\n  u = 1\n  v = 2\n\nEnd."],
-            ] as const) {
-              await page.evaluate(async (next) => {
-                localStorage.setItem("ovis:math-copy-format", JSON.stringify(next));
-                window.dispatchEvent(new StorageEvent("storage", { key: "ovis:math-copy-format", storageArea: localStorage }));
-                await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-              }, format);
-              await page.locator(".markdown").evaluate((node) => {
-                const range = document.createRange();
-                range.selectNodeContents(node);
-                getSelection()!.removeAllRanges();
-                getSelection()!.addRange(range);
-              });
-              await page.keyboard.press("ControlOrMeta+c");
-              assert.equal(await readClipboard(page), expected, `math copy follows cross-tab ${format} format`);
-            }
-            await page.evaluate(async () => {
-              localStorage.setItem("ovis:math-copy-format", JSON.stringify("standard"));
-              window.dispatchEvent(new StorageEvent("storage", { key: "ovis:math-copy-format", storageArea: localStorage }));
-              await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-            });
             // Backward partial selection inside a rendered formula must settle with zero extra selectionchange events
             const settled = await page.locator(".markdown-math").first().evaluate(async (math) => {
               const visual = math.querySelector<HTMLElement>(".katex-html")!;
