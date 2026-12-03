@@ -194,7 +194,8 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
   }, [on, reads, load]);
 
   useEffect(() => {
-    if (on && shown) for (const pc of targets) check(pc, dueRetries.current.delete(pc.server_id));
+    // a due retry waits for a shown window (back() checks it then)
+    if (on && shown) for (const pc of targets) check(pc, !document.hidden && dueRetries.current.delete(pc.server_id));
   }, [on, targets, shown]);
 
   const findings = useRef({ targets, status, roster });
@@ -235,10 +236,11 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
         clearTimeout(openRetries.get(serverId));
         openRetries.set(serverId, setTimeout(() => void (async () => {
           openRetries.delete(serverId);
+          // another sign-in, or a PC the account no longer lists (looked up once the key is read), ends its retries
+          const key = await keyNow();
           const state = attempts.get(serverId)?.state;
-          // the PC as the account lists it now: one it no longer lists, or another sign-in, ends its retries
           const pc = findings.current.targets.find((target) => target.server_id === serverId);
-          if (state === "opened" || state === "refused" || pc === undefined || await keyNow() === null) {
+          if (key === null || state === "opened" || state === "refused" || pc === undefined) {
             if (!signal.aborted) retried(serverId);
             return;
           }
