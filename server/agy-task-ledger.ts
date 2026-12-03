@@ -6,7 +6,7 @@ const label = (value: unknown): string | null => typeof value === "string" && va
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const CREATED = new RegExp(`^Created the following subagent:\\s*\\{[\\s\\S]*?"conversationId"\\s*:\\s*"(${UUID})"`, "i");
 const SUBAGENT = new RegExp(`^Subagent (${UUID}) (has gone idle\\b|(?:was |has been )?(killed|terminated|cancelled|canceled|failed|errored)\\b)`, "i");
-const SYSTEM_MESSAGE_PREAMBLE = /^The following is a <SYSTEM_MESSAGE> not actually sent by the user\. It is provided by the system as important information to pay attention to\.\r?\n\r?\n(?=<SYSTEM_MESSAGE>)/;
+const SYSTEM_MESSAGE_PREAMBLE = /^The following is a <SYSTEM_MESSAGE> not actually sent by the user\. It is provided by the system as important information to pay attention to\.\s*(?=<SYSTEM_MESSAGE>)/;
 const UNIT_MS: Record<string, number> = { h: 3_600_000, m: 60_000, s: 1000 };
 const TIMER_LIMIT_MS = 24 * 3_600_000;
 
