@@ -102,13 +102,13 @@ async function withDesktopLink(answer: (path: string, init: RequestInit | undefi
   readonly checks: () => number;
   readonly recheck: () => void;
   readonly setRoster: (roster: Roster) => Promise<void>;
-}) => Promise<void>, initialRoster: Roster = []) {
+}) => Promise<void>, initialRoster: Roster = [], checkAnswer?: (check: number) => Promise<Awaited<ReturnType<KeyPcsDeps["check"]>>> | undefined) {
   const { deps, store } = await desktopSignedIn("desk-driving", "fresh");
   requested.length = 0;
   const page = openPage();
   const checked = Promise.withResolvers<Awaited<ReturnType<KeyPcsDeps["check"]>>>();
   let checks = 0;
-  const load = async (): Promise<KeyPcsDeps> => ({ ...deps, openable: () => [office], check: () => { checks++; return checked.promise; } });
+  const load = async (): Promise<KeyPcsDeps> => ({ ...deps, openable: () => [office], check: () => { checks++; return checkAnswer?.(checks) ?? checked.promise; } });
   // answered by path; the sign stream's query (its key) is kept for the tests that read it
   const fetched = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     requested.push(String(input));
@@ -350,19 +350,21 @@ it.each(["a fresh answered check", "the conflicting roster row leaving"] as cons
   }, roster);
 });
 
-it("checks a PC whose open failed again by itself once its retry time comes, and opens it then", async () => {
+it("checks a PC whose open failed again by itself as its retry times come, past a check that finds it off, and opens it then", async () => {
   const arrived = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-  const scheduled = Promise.withResolvers<void>();
+  const scheduled = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
   let opens = 0;
-  // the retry's timer, run by the test when its time comes; every other timer runs as it would
-  const due: (() => void)[] = [];
+  // the retries' timers (10 s, then 20 s), run by the test when their time comes; every other timer runs as it would
+  const due: { readonly ms: number; readonly run: () => void }[] = [];
   const original = globalThis.setTimeout;
   const timers = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number, ...rest: unknown[]) => {
-    if (ms !== OPEN_RETRY_MS) return original(callback, ms, ...rest);
-    due.push(callback);
-    scheduled.resolve();
+    if (ms !== OPEN_RETRY_MS && ms !== 2 * OPEN_RETRY_MS) return original(callback, ms, ...rest);
+    due.push({ ms, run: callback });
+    scheduled[due.length - 1]?.resolve();
     return 1e9 + due.length;
   }) as unknown as typeof setTimeout);
+  // the first retry's check finds the PC off: the next retry checks it again
+  const off = { kind: "offline", reason: "relay", at: 0 } as const;
   await withDesktopLink((path) => {
     if (path === `${relayApi}/signs`) return signs((tell) => tell({ ready: true }));
     if (path === `${relayApi}/open`) {
@@ -376,11 +378,14 @@ it("checks a PC whose open failed again by itself once its retry time comes, and
   }, async ({ checked, checks }) => {
     await act(async () => { checked.resolve(answered); });
     await bounded(arrived[0]!.promise, 5_000);
-    // no window event, sign-in or Check again follows: only the retry's own time
-    await bounded(scheduled.promise, 5_000);
-    expect({ opens, checks: checks(), due: due.length }).toEqual({ opens: 1, checks: 1, due: 1 });
-    await act(async () => { due.shift()!(); });
+    // no window event, sign-in or Check again follows: only the retries' own times
+    await bounded(scheduled[0]!.promise, 5_000);
+    expect({ opens, checks: checks(), due: due.map((timer) => timer.ms) }).toEqual({ opens: 1, checks: 1, due: [OPEN_RETRY_MS] });
+    await act(async () => { due[0]!.run(); });
+    await bounded(scheduled[1]!.promise, 5_000);
+    expect({ opens, checks: checks(), due: due.map((timer) => timer.ms) }).toEqual({ opens: 1, checks: 2, due: [OPEN_RETRY_MS, 2 * OPEN_RETRY_MS] });
+    await act(async () => { due[1]!.run(); });
     await bounded(arrived[1]!.promise, 5_000);
-    expect({ opens, checks: checks() }).toEqual({ opens: 2, checks: 2 });
-  }).finally(() => { timers.mockRestore(); });
+    expect({ opens, checks: checks() }).toEqual({ opens: 2, checks: 3 });
+  }, [], (check) => check === 2 ? Promise.resolve(off) : undefined).finally(() => { timers.mockRestore(); });
 });

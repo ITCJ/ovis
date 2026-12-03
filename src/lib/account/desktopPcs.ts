@@ -24,9 +24,9 @@ import { ACCOUNT_SESSION_EVENT, indexedAccountStore, type AccountSession, type A
 const RECHECK_MS = 60_000;
 const REQUEST_MS = 10_000;
 /**
- * A failed open is checked and tried again after this, then twice as long each time up to RECHECK_MS: a PC holds a
- * key signed in after it joined the account for ten seconds (its join hold), and the window gets no event of its own
- * when that ends.
+ * A failed open is checked and tried again after this, then twice as long each time up to RECHECK_MS, until it opens or
+ * is refused as already listed: a PC holds a key signed in after it joined the account for ten seconds (its join hold),
+ * and the window gets no event of its own when that ends.
  */
 export const OPEN_RETRY_MS = 10_000;
 /**
@@ -116,6 +116,8 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
   const latest = useRef(new Map<string, symbol>());
   // how many checks of each PC answered: a failed open is tried again once per newer one
   const answeredChecks = useRef(new Map<string, number>());
+  // PCs whose open retry came due while the list was hidden: checked once it is shown, past RECHECK_MS
+  const dueRetries = useRef(new Set<string>());
   const visible = useRef(shown);
   visible.current = shown;
   // Electron hides the window on Close (to the tray), and another app over it reads hidden too: the server drops its
@@ -188,7 +190,7 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
   }, [on, reads, load]);
 
   useEffect(() => {
-    if (on && shown) for (const pc of targets) check(pc, false);
+    if (on && shown) for (const pc of targets) check(pc, dueRetries.current.delete(pc.server_id));
   }, [on, targets, shown]);
 
   const findings = useRef({ targets, status, roster });
@@ -216,9 +218,18 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
         clearTimeout(openRetries.get(pc.server_id));
         openRetries.set(pc.server_id, setTimeout(() => {
           openRetries.delete(pc.server_id);
-          // its answer offers the PC again (offerAnswered); a hidden list checks it when shown
-          if (!signal.aborted && visible.current) check(pc, true);
+          const state = attempts.get(pc.server_id)?.state;
+          if (signal.aborted || state === "opened" || state === "refused") return;
+          // its answer offers the PC again (offerAnswered); a check that finds it off leaves the next retry to try again
+          if (visible.current) check(pc, true); else dueRetries.current.add(pc.server_id);
+          retryLater(pc);
         }, Math.min(RECHECK_MS, OPEN_RETRY_MS * 2 ** (failed - 1))));
+      };
+      const retried = (pc: ProbeTarget): void => {
+        failures.delete(pc.server_id);
+        clearTimeout(openRetries.get(pc.server_id));
+        openRetries.delete(pc.server_id);
+        dueRetries.current.delete(pc.server_id);
       };
       const requestSignal = () => AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]);
       // A sign-in may end, or another begin, before its directory refresh lands. Never sign or answer with its old key then.
@@ -246,11 +257,12 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
                 previouslyOffered.add(pc.server_id);
                 // The roster alone replaces a link: a refusal or failed request leaves the link in place until a retry opens it.
                 void openAccountPc(pc, publicKey, requestSignal()).then(
-                  () => { attempts.set(pc.server_id, { state: "opened" }); failures.delete(pc.server_id); },
+                  () => { attempts.set(pc.server_id, { state: "opened" }); retried(pc); },
                   (error: unknown) => {
                     const listedThere = error instanceof ApiError && error.code === "already_listed";
                     attempts.set(pc.server_id, listedThere ? { state: "refused", roster: listedNow } : { state: "failed", answered });
-                    if (!listedThere && !signal.aborted) retryLater(pc);
+                    if (listedThere) retried(pc);
+                    else if (!signal.aborted && !openRetries.has(pc.server_id)) retryLater(pc);
                     if (!signal.aborted) offerAnswered.current?.();
                   },
                 );
@@ -277,6 +289,7 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
       } finally {
         connection.abort();
         for (const timer of openRetries.values()) clearTimeout(timer);
+        dueRetries.current.clear();
         if (!lifetime.signal.aborted) offerAnswered.current = null;
       }
       if (!lifetime.signal.aborted) retry = setTimeout(() => { void connect(); }, backoffDelay(retries++));
