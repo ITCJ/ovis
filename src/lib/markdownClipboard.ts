@@ -23,8 +23,11 @@ export function formatCopiedMath(tex: string, display: boolean, format: MathCopy
   if (format === "raw") return tex;
   if (display && (tex.includes("\n") || /^\s|\s$/.test(tex))) return `$$\n${tex}\n$$`;
   if (display || format === "double") return tex.includes("\n") ? `$$\n${tex}\n$$` : `$$${tex}$$`;
-  return `$${tex}$`;
+  // shared/markdown.ts reads `$…$` only around a body with no edge space, `$` or backtick and no closing backslash
+  if (DOLLAR_BODY.test(tex)) return `$${tex}$`;
+  return tex.includes("\\)") ? `$$${tex}$$` : `\\(${tex}\\)`;
 }
+const DOLLAR_BODY = /^(?:[^\s$\\`]|[^\s$`][^\n\r\u2028\u2029$`]*[^\s$\\`])$/;
 
 const OMIT = new Set(["BUTTON", "INPUT", "TEXTAREA", "SELECT", "SCRIPT", "STYLE", "TEMPLATE", "SVG", "IFRAME", "OBJECT", "EMBED", "LINK", "META"]);
 const HTML_TAGS = new Set(["P", "BR", "HR", "PRE", "CODE", "STRONG", "B", "EM", "I", "DEL", "S", "A", "UL", "OL", "LI", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "H1", "H2", "H3", "H4", "H5", "H6"]);
@@ -205,53 +208,73 @@ function withRawToolPaths<T>(selection: Selection, scope: ParentNode, read: (gre
   }
 }
 
-function inClosedDetails(element: Element): boolean {
-  for (let current: Element | null = element; current !== null; current = current.parentElement) {
-    const parent: Element | null = current.parentElement;
-    if (parent !== null && parent.tagName === "DETAILS" && !parent.hasAttribute("open")) {
-      let firstSummary: Element | null = null;
-      for (const child of parent.children) {
-        if (child.tagName === "SUMMARY") { firstSummary = child; break; }
-      }
-      if (current !== firstSummary) return true;
-    }
+type MathInfo = { readonly tex: string; readonly display: boolean };
+/** One copy's answers per element: a long selection asks again for every ancestor, which costs a style lookup each. */
+interface CopyMemo {
+  readonly math: Map<Element, MathInfo | null>;
+  readonly style: Map<Element, CSSStyleDeclaration>;
+  readonly shown: Map<Element, boolean>;
+  readonly rendered: Map<Element, boolean>;
+  readonly selectable: Map<Element, boolean>;
+}
+const copyMemo = (): CopyMemo => ({ math: new Map(), style: new Map(), shown: new Map(), rendered: new Map(), selectable: new Map() });
+
+function styleOf(element: Element, cache: CopyMemo): CSSStyleDeclaration {
+  let style = cache.style.get(element);
+  if (style === undefined) {
+    style = getComputedStyle(element);
+    cache.style.set(element, style);
   }
-  return false;
+  return style;
 }
 
-function isContainerRendered(element: Element): boolean {
-  if (element.closest("[hidden]") !== null || inClosedDetails(element)) return false;
-  for (let current: Element | null = element; current !== null; current = current.parentElement) {
-    if (getComputedStyle(current).display === "none") return false;
+/** Not [hidden] nor display: none, and not past the summary of a closed <details>, up the whole ancestor chain. */
+function shownChain(element: Element, cache: CopyMemo): boolean {
+  const known = cache.shown.get(element);
+  if (known !== undefined) return known;
+  const parent = element.parentElement;
+  let shown = !element.hasAttribute("hidden") && styleOf(element, cache).display !== "none";
+  if (shown && parent !== null) {
+    shown = parent.tagName === "DETAILS" && !parent.hasAttribute("open") && element !== parent.querySelector(":scope > summary")
+      ? false
+      : shownChain(parent, cache);
   }
-  if (getComputedStyle(element).display !== "contents" && document.documentElement.getClientRects().length > 0 && element.getClientRects().length === 0) return false;
-  return true;
+  cache.shown.set(element, shown);
+  return shown;
 }
 
-function isLeafVisible(element: Element | null): boolean {
-  if (element === null || !isContainerRendered(element)) return false;
-  const visibility = getComputedStyle(element).visibility;
+function isContainerRendered(element: Element, cache: CopyMemo): boolean {
+  const known = cache.rendered.get(element);
+  if (known !== undefined) return known;
+  const rendered = shownChain(element, cache)
+    && !(styleOf(element, cache).display !== "contents" && document.documentElement.getClientRects().length > 0 && element.getClientRects().length === 0);
+  cache.rendered.set(element, rendered);
+  return rendered;
+}
+
+function isLeafVisible(element: Element | null, cache: CopyMemo): boolean {
+  if (element === null || !isContainerRendered(element, cache)) return false;
+  const visibility = styleOf(element, cache).visibility;
   return visibility !== "hidden" && visibility !== "collapse";
 }
 
-function isSelectable(element: Element | null): boolean {
-  for (let current = element; current !== null; current = current.parentElement) {
-    const style = getComputedStyle(current);
-    const value = style.userSelect || style.getPropertyValue("-webkit-user-select");
-    if (value === "text" || value === "all") return true;
-    if (value === "none") return false;
-  }
-  return true;
+function isSelectable(element: Element | null, cache: CopyMemo): boolean {
+  if (element === null) return true;
+  const known = cache.selectable.get(element);
+  if (known !== undefined) return known;
+  const style = styleOf(element, cache);
+  const value = style.userSelect || style.getPropertyValue("-webkit-user-select");
+  const selectable = value === "text" || value === "all" ? true : value === "none" ? false : isSelectable(element.parentElement, cache);
+  cache.selectable.set(element, selectable);
+  return selectable;
 }
 
-type MathInfo = { readonly tex: string; readonly display: boolean };
-
-function mathInfo(element: Element, cache?: Map<Element, MathInfo | null>): MathInfo | null {
-  if (cache?.has(element)) return cache.get(element) ?? null;
+function mathInfo(element: Element, cache: CopyMemo): MathInfo | null {
+  if (cache.math.has(element)) return cache.math.get(element) ?? null;
   if (!element.classList.contains("markdown-math") && !element.classList.contains("markdown-math-display")) return null;
   const tex = element.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
   const info = tex === undefined || tex === null ? null : { tex, display: element.classList.contains("markdown-math-display") };
-  cache?.set(element, info);
+  cache.math.set(element, info);
   return info;
 }
 
@@ -273,59 +296,70 @@ function rangeSelectsElement(range: Range, element: Element): boolean {
   return !intersection.collapsed && intersection.toString().replace(ZERO_WIDTH, "").length > 0;
 }
 
-function preservesWhiteSpace(element: Element | null): boolean {
+function preservesWhiteSpace(element: Element | null, cache: CopyMemo): boolean {
   if (element === null) return false;
-  const value = getComputedStyle(element).whiteSpace;
+  const value = styleOf(element, cache).whiteSpace;
   return value === "pre" || value === "pre-wrap" || value === "break-spaces";
 }
 
-function extractMath(element: Element, range: Range, mathFormat: MathCopyFormat, cache: Map<Element, MathInfo | null>, info = mathInfo(element, cache)): ClipboardNode | null {
-  if (info === null || !isLeafVisible(element) || !isSelectable(element)) return null;
+function extractMath(element: Element, range: Range, mathFormat: MathCopyFormat, cache: CopyMemo, info = mathInfo(element, cache)): ClipboardNode | null {
+  if (info === null || !isLeafVisible(element, cache) || !isSelectable(element, cache)) return null;
   if (!rangeSelectsElement(range, mathVisual(element))) return null;
   const formatted = formatCopiedMath(info.tex, info.display, mathFormat);
   if (formatted === "") return null;
   return { tag: "", text: formatted, math: info.display ? "block" : "inline" };
 }
 
-function extractNode(node: Node, range: Range, mathFormat: MathCopyFormat, cache: Map<Element, MathInfo | null>): ClipboardNode | null {
+/** `node` intersects `range`: the range's common ancestor, or a child the loop below kept. */
+function extractNode(node: Node, range: Range, mathFormat: MathCopyFormat, cache: CopyMemo): ClipboardNode | null {
   if (isText(node)) {
-    if (!range.intersectsNode(node) || !isLeafVisible(node.parentElement) || !isSelectable(node.parentElement)) return null;
+    if (!isLeafVisible(node.parentElement, cache) || !isSelectable(node.parentElement, cache)) return null;
     const start = range.startContainer === node ? range.startOffset : 0;
     const end = range.endContainer === node ? range.endOffset : node.length;
     const slice = node.data.slice(start, end);
     if (slice.length === 0) return null;
-    return preservesWhiteSpace(node.parentElement) ? { tag: "", text: slice, pre: true } : { tag: "", text: slice };
+    return preservesWhiteSpace(node.parentElement, cache) ? { tag: "", text: slice, pre: true } : { tag: "", text: slice };
   }
-  if (!isElement(node) || !range.intersectsNode(node)) return null;
+  if (!isElement(node)) return null;
   if (node.tagName === "BR") {
-    if (node.getAttribute("hidden") === "until-found" || !isContainerRendered(node.parentElement ?? node)) return null;
+    if (node.getAttribute("hidden") === "until-found" || !isContainerRendered(node.parentElement ?? node, cache)) return null;
     return { tag: "BR", attrs: elementAttrs(node) };
   }
   const attrs = elementAttrs(node);
   const candidate: ClipboardNode = { tag: node.tagName, attrs };
-  if (!visible(candidate) || !isContainerRendered(node)) return null;
+  if (!visible(candidate) || !isContainerRendered(node, cache)) return null;
   const info = mathInfo(node, cache);
   if (info !== null) return extractMath(node, range, mathFormat, cache, info);
-  if (node.tagName === "IMG") return isLeafVisible(node) && isSelectable(node) ? candidate : null;
+  if (node.tagName === "IMG") return isLeafVisible(node, cache) && isSelectable(node, cache) ? candidate : null;
   if (node.tagName === "HR") return candidate;
 
   const rawPath = (node as HTMLElement).dataset?.["rawPath"];
   const onlyChild = node.childNodes.length === 1 ? node.firstChild : null;
   if (rawPath !== undefined && isText(onlyChild) && onlyChild.data !== rawPath && rawPath.endsWith(onlyChild.data)
-    && isLeafVisible(node) && isSelectable(node)
+    && isLeafVisible(node, cache) && isSelectable(node, cache)
     && range.comparePoint(onlyChild, 0) === 0 && range.comparePoint(onlyChild, onlyChild.length) === 0) {
     return { tag: node.tagName, attrs, children: [{ tag: "", text: rawPath }] };
   }
 
   const first = range.startContainer === node ? range.startOffset : 0;
   const last = range.endContainer === node ? range.endOffset : node.childNodes.length;
+  // Children before the one holding the range's start, and after the one holding its end, lie outside it. Found by
+  // walking in order: range.intersectsNode per child finds each child's index again, quadratic over long replies.
+  let started = range.startContainer === node || !node.contains(range.startContainer);
+  const holdsEnd = range.endContainer !== node && node.contains(range.endContainer);
   const extracted: ClipboardNode[] = [];
   for (let index = first; index < last; index++) {
-    const child = extractNode(node.childNodes[index]!, range, mathFormat, cache);
-    if (child !== null) extracted.push(child);
+    const child = node.childNodes[index]!;
+    if (!started) {
+      if (!child.contains(range.startContainer)) continue;
+      started = true;
+    }
+    const copied = extractNode(child, range, mathFormat, cache);
+    if (copied !== null) extracted.push(copied);
+    if (holdsEnd && child.contains(range.endContainer)) break;
   }
   if (extracted.length === 0 && node.tagName !== "TD" && node.tagName !== "TH") return null;
-  return preservesWhiteSpace(node) ? { tag: node.tagName, attrs, children: extracted, pre: true } : { tag: node.tagName, attrs, children: extracted };
+  return preservesWhiteSpace(node, cache) ? { tag: node.tagName, attrs, children: extracted, pre: true } : { tag: node.tagName, attrs, children: extracted };
 }
 
 function wrapInMarkdownAncestors(nodes: readonly ClipboardNode[], start: Element | null): readonly ClipboardNode[] {
@@ -337,7 +371,7 @@ function wrapInMarkdownAncestors(nodes: readonly ClipboardNode[], start: Element
   return wrapped;
 }
 
-function extractRange(range: Range, mathFormat: MathCopyFormat, cache: Map<Element, MathInfo | null>): { plain: readonly ClipboardNode[]; rich: readonly ClipboardNode[] } {
+function extractRange(range: Range, mathFormat: MathCopyFormat, cache: CopyMemo): { plain: readonly ClipboardNode[]; rich: readonly ClipboardNode[] } {
   const ancestor = range.commonAncestorContainer;
   const ancestorEl = isElement(ancestor) ? ancestor : ancestor.parentElement;
   const enclosingMath = ancestorEl?.closest(MATH_SELECTOR) ?? null;
@@ -357,12 +391,12 @@ function selectionRanges(selection: Selection): Range[] {
   return ranges;
 }
 
-function selectionTouchesMath(ranges: readonly Range[], scope: ParentNode, requireSelected: boolean, cache: Map<Element, MathInfo | null>): boolean {
+function selectionTouchesMath(ranges: readonly Range[], scope: ParentNode, requireSelected: boolean, cache: CopyMemo): boolean {
   for (const element of scope.querySelectorAll(MATH_SELECTOR)) {
     if (!ranges.some((range) => range.intersectsNode(element))) continue;
     if (mathInfo(element, cache) === null) continue;
     if (!requireSelected) return true;
-    if (isLeafVisible(element) && isSelectable(element) && ranges.some((range) => rangeSelectsElement(range, mathVisual(element)))) return true;
+    if (isLeafVisible(element, cache) && isSelectable(element, cache) && ranges.some((range) => rangeSelectsElement(range, mathVisual(element)))) return true;
   }
   return false;
 }
@@ -374,9 +408,9 @@ function selectionTouchesMath(ranges: readonly Range[], scope: ParentNode, requi
 export function chatMathRangeText(range: Range, root: Element, mathFormat: MathCopyFormat = "standard"): string | null {
   if (range.collapsed) return null;
   const ranges = [range];
-  const mathCache = new Map<Element, MathInfo | null>();
-  if (!selectionTouchesMath(ranges, root, false, mathCache)) return null;
-  return plainTextFromNodes(extractRange(range, mathFormat, mathCache).plain);
+  const memo = copyMemo();
+  if (!selectionTouchesMath(ranges, root, false, memo)) return null;
+  return plainTextFromNodes(extractRange(range, mathFormat, memo).plain);
 }
 
 /**
@@ -389,20 +423,20 @@ export function chatMathRangeText(range: Range, root: Element, mathFormat: MathC
 export function chatSelectionClipboardPayload(selection: Selection, root: Element, mathFormat: MathCopyFormat = "standard"): ClipboardPayload | null {
   if (selection.isCollapsed || selection.rangeCount === 0) return null;
   const ranges = selectionRanges(selection);
-  const mathCache = new Map<Element, MathInfo | null>();
+  const memo = copyMemo();
   for (const range of ranges) {
     if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) {
       // a selection with no part in this chat is another chat's (which copies it with its HTML),
       // or the page's: whichever chat's listener runs first must not take it over
       if (!ranges.some((other) => other.intersectsNode(root))) return null;
-      if (selectionTouchesMath(ranges, document, true, mathCache)) {
-        const text = ranges.map((part) => plainTextFromNodes(extractRange(part, mathFormat, mathCache).plain)).join("");
+      if (selectionTouchesMath(ranges, document, true, memo)) {
+        const text = ranges.map((part) => plainTextFromNodes(extractRange(part, mathFormat, memo).plain)).join("");
         return { text, html: null };
       }
       return withRawToolPaths(selection, document, (grew) => grew ? { text: selection.toString(), html: null } : null);
     }
   }
-  if (!selectionTouchesMath(ranges, root, false, mathCache)) {
+  if (!selectionTouchesMath(ranges, root, false, memo)) {
     return withRawToolPaths(selection, root, () => selectionPayload(selection));
   }
   const richNodes: ClipboardNode[] = [];
@@ -411,7 +445,7 @@ export function chatSelectionClipboardPayload(selection: Selection, root: Elemen
     const ancestor = range.commonAncestorContainer;
     const element = isElement(ancestor) ? ancestor : ancestor.parentElement;
     if (element?.closest("input, textarea, [contenteditable=true]")) return null;
-    const extracted = extractRange(range, mathFormat, mathCache);
+    const extracted = extractRange(range, mathFormat, memo);
     plainParts.push(plainTextFromNodes(extracted.plain));
     richNodes.push(...extracted.rich);
   }

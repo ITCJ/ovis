@@ -102,7 +102,9 @@ describe("formatCopiedMath", () => {
     expect(formatCopiedMath("x^2", false, "double")).toBe("$$x^2$$");
     expect(formatCopiedMath("x^2", false, "raw")).toBe("x^2");
 
-    expect(formatCopiedMath("x\\ ", false, "standard")).toBe("$x\\ $");
+    for (const tex of ["x\\ ", " x ", "\\$5", "a\\\\"]) {
+      expect(parseMarkdown(`Cost ${formatCopiedMath(tex, false, "standard")} now.`)).toEqual([{ type: "paragraph", lines: [[{ type: "text", value: "Cost " }, { type: "math", value: tex }, { type: "text", value: " now." }]] }]);
+    }
     expect(formatCopiedMath("x\\ ", false, "raw")).toBe("x\\ ");
     expect(formatCopiedMath("\\verb|a  b|", false, "standard")).toBe("$\\verb|a  b|$");
 
@@ -280,8 +282,8 @@ describe("rendered KaTeX clipboard extraction", () => {
     selection.addRange(range);
 
     expect(chatSelectionClipboardPayload(selection, root, "standard")).toEqual({
-      text: "Space $x\\ $\n\nNext and $\\verb|a  b|$.\n\n$$\n  u = 1\n  v = 2\n$$",
-      html: '<p>Space <span style="white-space:pre-wrap">$x\\ $</span>  </p><p>Next and <span style="white-space:pre-wrap">$\\verb|a  b|$</span>.</p><p style="white-space:pre-wrap">$$<br>  u = 1<br>  v = 2<br>$$</p>',
+      text: "Space \\(x\\ \\)\n\nNext and $\\verb|a  b|$.\n\n$$\n  u = 1\n  v = 2\n$$",
+      html: '<p>Space <span style="white-space:pre-wrap">\\(x\\ \\)</span>  </p><p>Next and <span style="white-space:pre-wrap">$\\verb|a  b|$</span>.</p><p style="white-space:pre-wrap">$$<br>  u = 1<br>  v = 2<br>$$</p>',
     });
     expect(chatSelectionClipboardPayload(selection, root, "raw")?.text)
       .toBe("Space x\\ \n\nNext and \\verb|a  b|.\n\n  u = 1\n  v = 2");
