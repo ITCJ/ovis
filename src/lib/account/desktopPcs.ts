@@ -237,7 +237,9 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
         openRetries.set(serverId, setTimeout(() => void (async () => {
           openRetries.delete(serverId);
           // another sign-in, or a PC the account no longer lists (looked up once the key is read), ends its retries
-          const key = await keyNow();
+          // a store that could not be read says nothing: the next retry reads it again
+          const key = await keyNow().catch(() => undefined);
+          if (key === undefined) { if (!signal.aborted) retryLater(serverId); return; }
           const state = attempts.get(serverId)?.state;
           const pc = findings.current.targets.find((target) => target.server_id === serverId);
           if (key === null || state === "opened" || state === "refused" || pc === undefined) {
