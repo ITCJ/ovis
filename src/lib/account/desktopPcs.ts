@@ -151,11 +151,7 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
     const left = (): void => { away = true; };
     const back = (): void => {
       if (document.hidden) { away = true; return; }
-      if (!away) return;
-      away = false;
-      again();
-      // an open retry that came due while the window was hidden is checked now, past RECHECK_MS
-      if (visible.current) for (const pc of findings.current.targets) if (dueRetries.current.delete(pc.server_id)) check(pc, true);
+      if (away) { away = false; again(); }
     };
     window.addEventListener(ACCOUNT_SESSION_EVENT, again);
     window.addEventListener("blur", left);
@@ -194,7 +190,7 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
   }, [on, reads, load]);
 
   useEffect(() => {
-    // a due retry waits for a shown window (back() checks it then)
+    // a due retry waits for a shown window: the read its return starts lists the PCs to check
     if (on && shown) for (const pc of targets) check(pc, !document.hidden && dueRetries.current.delete(pc.server_id));
   }, [on, targets, shown]);
 
