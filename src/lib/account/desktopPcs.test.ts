@@ -8,7 +8,7 @@ import { bounded } from "../../../server/relay/test-helpers.ts";
 import { ShellPcs } from "../../components/ShellPcs.tsx";
 import { openPage } from "../page.fixture.ts";
 import { SettingsProvider } from "../settings.ts";
-import { AWAY_KEEP_MS, readKeyPcs, useDesktopKeyPcs, type DesktopKeyPcs, type KeyPcsDeps } from "./desktopPcs.ts";
+import { AWAY_KEEP_MS, OPEN_RETRY_MS, readKeyPcs, useDesktopKeyPcs, type DesktopKeyPcs, type KeyPcsDeps } from "./desktopPcs.ts";
 import { AccountService } from "./service.ts";
 import { beginSignIn, finishSignIn, signInReturn } from "./signin.ts";
 import { memoryAccountStore, memoryLock, type AccountStore } from "./store.ts";
@@ -348,4 +348,39 @@ it.each(["a fresh answered check", "the conflicting roster row leaving"] as cons
     await act(async () => { recheck(); });
     expect(opens).toBe(2);
   }, roster);
+});
+
+it("checks a PC whose open failed again by itself once its retry time comes, and opens it then", async () => {
+  const arrived = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const scheduled = Promise.withResolvers<void>();
+  let opens = 0;
+  // the retry's timer, run by the test when its time comes; every other timer runs as it would
+  const due: (() => void)[] = [];
+  const original = globalThis.setTimeout;
+  const timers = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== OPEN_RETRY_MS) return original(callback, ms, ...rest);
+    due.push(callback);
+    scheduled.resolve();
+    return 1e9 + due.length;
+  }) as unknown as typeof setTimeout);
+  await withDesktopLink((path) => {
+    if (path === `${relayApi}/signs`) return signs((tell) => tell({ ready: true }));
+    if (path === `${relayApi}/open`) {
+      arrived[opens]?.resolve();
+      // the first try meets the PC's ten-second join hold for a key signed in after it joined the account
+      return ++opens === 1
+        ? Response.json({ error: { code: "machine_unavailable", message: "This device waits for its join hold on this PC" } }, { status: 502 })
+        : Response.json({ machine: { id: "account-office" } });
+    }
+    return new Response(null, { status: 404 });
+  }, async ({ checked, checks }) => {
+    await act(async () => { checked.resolve(answered); });
+    await bounded(arrived[0]!.promise, 5_000);
+    // no window event, sign-in or Check again follows: only the retry's own time
+    await bounded(scheduled.promise, 5_000);
+    expect({ opens, checks: checks(), due: due.length }).toEqual({ opens: 1, checks: 1, due: 1 });
+    await act(async () => { due.shift()!(); });
+    await bounded(arrived[1]!.promise, 5_000);
+    expect({ opens, checks: checks() }).toEqual({ opens: 2, checks: 2 });
+  }).finally(() => { timers.mockRestore(); });
 });
