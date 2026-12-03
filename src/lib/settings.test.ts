@@ -12,7 +12,7 @@ import { DEFAULT_KEY_BAR_ITEMS, KEY_BAR_FULL_ITEMS, KEY_BAR_LEAN_ITEMS, migrateK
 import { SHARED_SETTING_KEYS } from "../../shared/preferences.ts";
 import { TELEMETRY_SETTINGS_KEYS, TELEMETRY_THEME_SIDE_KEYS, telemetrySettings } from "../../shared/telemetry.ts";
 import { NOTICE_VERSION } from "../../shared/telemetry-notice.ts";
-import { SETTING_SCOPE, telemetrySettingsSnapshot, alertPrefs, CHAT_FONT_MAX, CHAT_FONT_MIN, CHAT_LANE_MAX_REM, CHAT_LANE_MIN, CHAT_WIDTHS, chatFontSize, chatLaneLength, chatLaneWidth, DEFAULT_SETTINGS, QUICK_REPLIES_MAX, QUICK_REPLY_MAX_CHARS, quickReplyButtons, sanitizeSettings, terminalTheme, forgetPaneViews, DICTATION_LANGUAGES, VOICE_BUTTONS, VOICE_ENGINES, wantsVoiceInput } from "./settings.ts";
+import { SETTING_SCOPE, telemetrySettingsSnapshot, alertPrefs, CHAT_FONT_MAX, CHAT_FONT_MIN, CHAT_LANE_MAX_REM, CHAT_LANE_MIN, CHAT_WIDTHS, chatFontSize, chatLaneLength, chatLaneWidth, DEFAULT_SETTINGS, MATH_COPY_FORMATS, QUICK_REPLIES_MAX, QUICK_REPLY_MAX_CHARS, quickReplyButtons, sanitizeSettings, terminalTheme, forgetPaneViews, DICTATION_LANGUAGES, VOICE_BUTTONS, VOICE_ENGINES, wantsVoiceInput } from "./settings.ts";
 import { applyToDocument, KEY_BAR_STORAGE_KEY, loadSettings, pcLoadOn, PHONE_INBOX_STORAGE_KEY, phoneInboxOn, saveBootRows, saveSettings, secretFieldOn, TERMINAL_SECRET_FIELD_STORAGE_KEY } from "./settings.ts";
 import { customRow, NO_CUSTOM_THEMES, readThemeFile, withTheme } from "./customThemes.ts";
 import { CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY } from "./themeBoot.ts";
@@ -539,6 +539,21 @@ describe("saved theme migration", () => {
     expect(loadSettings().reuseExternalLinkTab).toBe(false);
     records.set("ovis:reuse-external-link-tab", "\"true\"");
     expect(loadSettings().reuseExternalLinkTab).toBe(false);
+  });
+
+  it("keeps Copy math in its own key, out of an old tab's whole-record save", () => {
+    expect(loadSettings().mathCopyFormat).toBe("standard");
+    saveSettings(sanitizeSettings({ mathCopyFormat: "double" }));
+    expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("mathCopyFormat");
+    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    expect(loadSettings().mathCopyFormat).toBe("double");
+    expect(loadSettings().terminalFontSize).toBe(18);
+    saveSettings({ ...loadSettings(), mathCopyFormat: "raw" });
+    expect(loadSettings().mathCopyFormat).toBe("raw");
+    records.set("ovis:math-copy-format", "\"invalid\"");
+    expect(loadSettings().mathCopyFormat).toBe("standard");
+    records.set("ovis:math-copy-format", "not json");
+    expect(loadSettings().mathCopyFormat).toBe("standard");
   });
 
   it("survives repeated stale saves from an already-open old tab (f1)", () => {
@@ -1141,6 +1156,16 @@ describe("queued messages", () => {
     expect(sanitizeSettings({}).autoSendQueued).toBe(true);
     expect(sanitizeSettings({ autoSendQueued: false }).autoSendQueued).toBe(false);
     expect(sanitizeSettings({ autoSendQueued: "yes" }).autoSendQueued).toBe(true);
+  });
+});
+
+describe("copy math", () => {
+  it("defaults to standard Markdown delimiters and accepts only the three formats", () => {
+    expect(DEFAULT_SETTINGS.mathCopyFormat).toBe("standard");
+    expect(sanitizeSettings({}).mathCopyFormat).toBe("standard");
+    expect([...MATH_COPY_FORMATS]).toEqual(["standard", "double", "raw"]);
+    for (const mathCopyFormat of MATH_COPY_FORMATS) expect(sanitizeSettings({ mathCopyFormat }).mathCopyFormat).toBe(mathCopyFormat);
+    for (const mathCopyFormat of [null, true, 2, "latex", "Raw", ["double"]]) expect(sanitizeSettings({ mathCopyFormat }).mathCopyFormat).toBe("standard");
   });
 });
 

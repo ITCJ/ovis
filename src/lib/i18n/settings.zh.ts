@@ -51,6 +51,8 @@ export const SETTINGS_ZH: Record<string, string> = {
   "Show thinking": "显示思考过程",
   "Expand thinking": "展开思考过程",
   "Collapse work": "折叠工作过程",
+  "Copy math": "复制公式",
+  "Raw": "不包裹",
   "Chat width": "聊天宽度",
   "Narrow": "窄",
   "Wide": "宽",

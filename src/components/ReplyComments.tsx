@@ -3,7 +3,7 @@ import { MessageSquarePlus, MessageSquareQuote, Quote, X } from "lucide-react";
 import { useT } from "../lib/i18n.ts";
 import { quoteFits, quoteIntoComposer } from "../lib/chatQuote.ts";
 import { composerDraftKey, composerDrafts } from "../lib/composerDraft.ts";
-import { chatSelectionClipboardPayload } from "../lib/markdownClipboard.ts";
+import { chatMathRangeText, chatSelectionClipboardPayload, type MathCopyFormat } from "../lib/markdownClipboard.ts";
 import { replyComments, type ReplyComment } from "../lib/replyComments.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { useSettings } from "../lib/settings.ts";
@@ -52,7 +52,7 @@ function selectable(element: Element | null): boolean {
   return true;
 }
 
-export function replySelectionText(selection: Selection | null, root: Element): string | null {
+export function replySelectionText(selection: Selection | null, root: Element, mathFormat: MathCopyFormat = "standard"): string | null {
   if (selection === null || selection.isCollapsed || selection.rangeCount !== 1) return null;
   const selected = selection.getRangeAt(0);
   const element = (node: Node): Element | null => node instanceof Element ? node : node.parentElement;
@@ -64,11 +64,14 @@ export function replySelectionText(selection: Selection | null, root: Element): 
   const past = wordsEnd(selected, turn);
   const range = past?.range ?? selected;
   for (const child of turn.children) if (range.intersectsNode(child) && !child.classList.contains("markdown")) return null;
-  let text = chatSelectionClipboardPayload(selection, root)?.text ?? selection.toString();
-  for (const piece of (past?.cut ?? []).reverse()) {
-    text = text.trimEnd();
-    if (!text.endsWith(piece.trim())) break;
-    text = text.slice(0, text.length - piece.trim().length);
+  const mathText = chatMathRangeText(range, root, mathFormat);
+  let text = mathText ?? chatSelectionClipboardPayload(selection, root, mathFormat)?.text ?? selection.toString();
+  if (mathText === null) {
+    for (const piece of (past?.cut ?? []).reverse()) {
+      text = text.trimEnd();
+      if (!text.endsWith(piece.trim())) break;
+      text = text.slice(0, text.length - piece.trim().length);
+    }
   }
   return text.trim() === "" ? null : text;
 }
@@ -131,7 +134,7 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
     if (formOpen.current) return;
     const root = scroller.current, host = layer.current;
     const selection = getSelection();
-    const quote = root === null || host === null ? null : replySelectionText(selection, root);
+    const quote = root === null || host === null ? null : replySelectionText(selection, root, settings.mathCopyFormat);
     if (quote === null || selection === null || host === null || dragging.current) {
       if (!pressing.current) setOffer(null);
       return;
@@ -151,7 +154,7 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
     const x = mouse !== null ? mouse.x : last.right;
     const left = Math.min(Math.max(x - box.left - OFFER_W / 2, EDGE), Math.max(box.width - OFFER_W - EDGE, EDGE));
     setOffer({ quote, left, top: Math.min(Math.max(top - box.top, EDGE), Math.max(bottom - box.top - height - EDGE, EDGE)) });
-  }, [scroller]);
+  }, [scroller, settings.mathCopyFormat]);
   const offerShown = offer !== null;
   useLayoutEffect(() => { if (offerShown) place(); }, [offerShown, place]);
 
@@ -213,13 +216,13 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
       if (target instanceof Element && (target.closest("input, textarea, [contenteditable]:not([contenteditable='false'])") !== null)) return;
       const root = scroller.current;
       if (!fits || offer === null || formOpen.current || dragging.current || root === null || root.getClientRects().length === 0
-        || replySelectionText(getSelection(), root) !== offer.quote) return;
+        || replySelectionText(getSelection(), root, settings.mathCopyFormat) !== offer.quote) return;
       event.preventDefault();
       quote(offer);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [fits, offer, quote, scroller, settings.shortcutOverrides]);
+  }, [fits, offer, quote, scroller, settings.mathCopyFormat, settings.shortcutOverrides]);
   const updateComment = (value: string) => {
     setComment(value);
     if (form !== null) writeReplyCommentDraft(storageKey, form.quote, value);
